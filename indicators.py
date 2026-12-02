@@ -3,10 +3,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import math
 
+from config import RELATIVE_VOLUME_PERIOD_HOURS
+
 
 def relative_volume(
     candles: Sequence[Mapping[str, float]],
-    period: int = 24,
+    period: int = RELATIVE_VOLUME_PERIOD_HOURS,
 ) -> float | None:
     """Compare the latest period's mean volume with the preceding period."""
     if period < 1:

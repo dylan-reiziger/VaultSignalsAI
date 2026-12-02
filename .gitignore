@@ -12,6 +12,7 @@ release/
 .vscode/
 .idea/
 *.log
+.ruff_cache/
 
 # The source logo is tracked from assets/; keep the original drop-file out of Git.
 /vsai logo 2026.png
