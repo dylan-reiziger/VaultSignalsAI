@@ -34,6 +34,10 @@ if ($LASTEXITCODE -ne 0) {
 
 Copy-Item (Join-Path $projectRoot "LEGAL-NOTICE.txt") (Join-Path $packageDirectory "LEGAL-NOTICE.txt") -Force
 Copy-Item (Join-Path $projectRoot "BUSINESS-REVIEW.md") (Join-Path $packageDirectory "BUSINESS-REVIEW.md") -Force
+Copy-Item (Join-Path $projectRoot "PRIVACY-NOTICE.md") (Join-Path $packageDirectory "PRIVACY-NOTICE.md") -Force
+Copy-Item (Join-Path $projectRoot "DATA-SOURCES.md") (Join-Path $packageDirectory "DATA-SOURCES.md") -Force
+Copy-Item (Join-Path $projectRoot "SUPPORT.md") (Join-Path $packageDirectory "SUPPORT.md") -Force
+Copy-Item (Join-Path $projectRoot "RELEASE-GUIDE.md") (Join-Path $packageDirectory "RELEASE-GUIDE.md") -Force
 Compress-Archive -Path $packageDirectory -DestinationPath $archivePath -Force
 $archiveHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
 "$archiveHash  $(Split-Path -Leaf $archivePath)" | Set-Content -Path $checksumPath -Encoding ascii

@@ -3,16 +3,42 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 import math
+from typing import TypedDict
+
+from config import (
+    SCENARIO_BAND_MULTIPLIER,
+    SCENARIO_DRIFT_LOOKBACK_RETURNS,
+    SCENARIO_HORIZON_HOURS,
+    SCENARIO_LOOKBACK_CANDLES,
+    SCENARIO_MAX_HOURLY_DRIFT,
+    SCENARIO_MIN_CANDLES,
+    SCENARIO_MIN_VOLATILITY,
+    SCENARIO_SENTIMENT_ADJUSTMENT,
+    SCENARIO_VOLUME_ADJUSTMENT,
+    SCENARIO_VOLUME_LOOKBACK_CANDLES,
+)
 
 
-SCENARIO_LOOKBACK_CANDLES = 48
-SCENARIO_HORIZON_HOURS = 12
-SCENARIO_DRIFT_LOOKBACK_RETURNS = 12
-SCENARIO_MIN_VOLATILITY = 0.0025
-SCENARIO_MAX_HOURLY_DRIFT = 0.004
-SCENARIO_VOLUME_ADJUSTMENT = 0.00035
-SCENARIO_SENTIMENT_ADJUSTMENT = 0.00020
-SCENARIO_BAND_MULTIPLIER = 1.15
+class ScenarioPoint(TypedDict):
+    hour: int
+    midpoint: float
+    lower: float
+    upper: float
+
+
+class Scenario(TypedDict):
+    as_of: datetime
+    reference_price: float
+    points: list[ScenarioPoint]
+    midpoint: float
+    lower: float
+    upper: float
+    volatility: float
+    returns: list[float]
+    drift: float
+    relative_volume: float
+    sentiment_score: float
+    source_candle_time: float
 
 
 def completed_candles(
@@ -29,19 +55,15 @@ def calculate_scenario(
     latest_price: float | None = None,
     sentiment_score: float | None = None,
     as_of: datetime | None = None,
-) -> dict[str, object] | None:
+) -> Scenario | None:
     current_time = as_of or datetime.now().astimezone()
     closed = completed_candles(candles, current_time)
-    if len(closed) < 24:
+    if len(closed) < SCENARIO_MIN_CANDLES:
         return None
 
     sample = closed[-min(SCENARIO_LOOKBACK_CANDLES, len(closed)) :]
     closes = [float(candle["close"]) for candle in sample]
-    returns = [
-        current / previous - 1
-        for previous, current in zip(closes, closes[1:])
-        if previous > 0
-    ]
+    returns = [current / previous - 1 for previous, current in zip(closes, closes[1:]) if previous > 0]
     if len(returns) < SCENARIO_DRIFT_LOOKBACK_RETURNS:
         return None
 
@@ -51,8 +73,9 @@ def calculate_scenario(
     volatility = math.sqrt(sum((value - mean_return) ** 2 for value in returns) / len(returns))
     volatility = max(volatility, SCENARIO_MIN_VOLATILITY)
 
-    recent_volumes = [float(candle["volume"]) for candle in sample[-12:]]
-    earlier_volumes = [float(candle["volume"]) for candle in sample[:-12]]
+    volume_period = SCENARIO_VOLUME_LOOKBACK_CANDLES
+    recent_volumes = [float(candle["volume"]) for candle in sample[-volume_period:]]
+    earlier_volumes = [float(candle["volume"]) for candle in sample[:-volume_period]]
     recent_volume = sum(recent_volumes) / len(recent_volumes)
     earlier_volume = sum(earlier_volumes) / len(earlier_volumes)
     relative_volume = recent_volume / earlier_volume if earlier_volume > 0 else 1.0
@@ -66,7 +89,9 @@ def calculate_scenario(
     if not math.isfinite(reference_price) or reference_price <= 0:
         raise ValueError("reference price must be finite and positive")
 
-    points = [{"hour": 0, "midpoint": reference_price, "lower": reference_price, "upper": reference_price}]
+    points: list[ScenarioPoint] = [
+        {"hour": 0, "midpoint": reference_price, "lower": reference_price, "upper": reference_price}
+    ]
     for hour in range(1, SCENARIO_HORIZON_HOURS + 1):
         midpoint = reference_price * (1 + hourly_drift * hour)
         spread = reference_price * volatility * math.sqrt(hour) * SCENARIO_BAND_MULTIPLIER

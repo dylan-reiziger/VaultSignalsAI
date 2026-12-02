@@ -5,17 +5,20 @@ Use this checklist to keep the downloadable app educational, transparent, and re
 ## Product and data
 
 - [x] Add the final owned VaultSignalsAI logo to `assets/VaultSignalsAI-logo.png`.
-- [ ] Record the licence, terms, refresh rate, and limitations for every market-data and sentiment source.
-- [ ] Review every screen and promotion to remove profit claims, guarantees, and buy/sell/hold instructions.
+- [x] Record Binance's official API documentation and Terms links, refresh intervals, and limitations in `DATA-SOURCES.md`; no redistribution licence is asserted.
+- [ ] Confirm rights for redistribution/commercial use and record the provider-specific terms for any user-configured sentiment connector.
+- [x] Review the app copy for profit claims, guarantees, and trading instructions; keep the educational notice and risk warnings in `LEGAL-NOTICE.txt`.
 
 ## UK compliance and customer protection
 
 - [ ] Obtain independent, current legal and compliance advice before any UK public release.
 - [ ] Confirm whether the product, subscriptions, audience, and cryptoasset financial promotions need approval or authorisation.
-- [ ] Publish accurate risk warnings, data-source disclosures, a privacy notice, support contact details, and consumer terms.
+- [x] Publish the current educational risk notice, data-source disclosures, privacy notice, and support route in `LEGAL-NOTICE.txt`, `DATA-SOURCES.md`, `PRIVACY-NOTICE.md`, and `SUPPORT.md`.
+- [ ] Obtain legal review of consumer terms and any additional requirements before public release.
 
 ## Build, test, and publishing
 
-- [ ] Test the extracted Windows package on a clean Windows device and record the release version.
+- [ ] Test the extracted Windows package on a separate clean Windows desktop and record the release version; CI performs a fresh-runner package smoke check only.
 - [ ] Sign the executable and installer with an organisation-controlled code-signing certificate.
-- [ ] Publish a support process, update policy, vulnerability-reporting route, and a release archive with checksums.
+- [x] Publish a support route and build ZIP checksums in CI.
+- [ ] Confirm private security reporting and publish an update policy before public release.
