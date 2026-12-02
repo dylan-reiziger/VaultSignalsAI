@@ -7,7 +7,6 @@ import random
 import sys
 import threading
 import time
-import urllib.request
 from datetime import datetime
 from getpass import getuser
 from pathlib import Path
@@ -33,6 +32,21 @@ from tkinter import (
     ttk,
 )
 
+from data_client import (
+    BinanceDataClient,
+    validate_depth,
+    validate_klines,
+    validate_markets,
+    validate_market_tickers,
+    validate_ticker,
+)
+from indicators import relative_volume
+from scenario import (
+    SCENARIO_HORIZON_HOURS,
+    calculate_scenario,
+    completed_candles,
+)
+
 APP_TITLE = "VaultSignalsAI"
 WINDOWS_APP_ID = "VaultSignalsAI.Desktop"
 REFRESH_INTERVAL_SECONDS = 1
@@ -45,8 +59,6 @@ SYMBOL_OPTIONS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT"]
 ALERT_MIN_QUOTE_VOLUME = 50_000_000
 ALERT_COOLDOWN_SECONDS = 30 * 60
 MARKET_EVALUATION_SECONDS = 45
-SCENARIO_LOOKBACK_CANDLES = 48
-SCENARIO_HORIZON_HOURS = 12
 SOCIAL_SENTIMENT_REFRESH_SECONDS = 5 * 60
 SETTINGS_PATH = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "VaultSignalsAI" / "settings.json"
 LOGO_RELATIVE_PATH = Path("assets") / "VaultSignalsAI-logo.png"
@@ -144,6 +156,7 @@ class MarketSignalApp:
         self.visible_candle_count = DEFAULT_VISIBLE_CANDLES
         self.chart_view = None
         self.data_queue = queue.Queue()
+        self.data_client = BinanceDataClient()
         self.last_candle_symbol = ""
         self.last_candle_fetch = 0.0
         self.last_depth_fetch = 0.0
@@ -768,19 +781,7 @@ class MarketSignalApp:
     def fetch_market_directory(self):
         try:
             response = self.fetch_json("https://api.binance.com/api/v3/exchangeInfo")
-            markets = [
-                {
-                    "symbol": item["symbol"],
-                    "base": item["baseAsset"],
-                    "quote": item["quoteAsset"],
-                }
-                for item in response.get("symbols", [])
-                if item.get("status") == "TRADING"
-                and item.get("isSpotTradingAllowed", True)
-                and item.get("quoteAsset") in {"USDT", "USDC", "EUR"}
-            ]
-            if not markets:
-                raise ValueError("No supported spot markets were returned.")
+            markets = validate_markets(response)
             self.data_queue.put(("markets", "", markets))
         except Exception as exc:
             self.data_queue.put(("market_directory_error", "", str(exc)))
@@ -789,15 +790,7 @@ class MarketSignalApp:
         while self.running:
             try:
                 ticker_rows = self.fetch_json("https://api.binance.com/api/v3/ticker/24hr")
-                metrics = {
-                    row["symbol"]: {
-                        "price": float(row.get("lastPrice", 0.0)),
-                        "change": float(row.get("priceChangePercent", 0.0)),
-                        "quote_volume": float(row.get("quoteVolume", 0.0)),
-                    }
-                    for row in ticker_rows
-                    if isinstance(row, dict) and row.get("symbol")
-                }
+                metrics = validate_market_tickers(ticker_rows)
                 self.data_queue.put(("market_metrics", "", metrics))
             except Exception as exc:
                 self.data_queue.put(("market_metrics_error", "", str(exc)))
@@ -1313,7 +1306,8 @@ class MarketSignalApp:
         Label(
             method,
             text=(
-                "The scenario measures recent candle returns, realised volatility, and relative volume. A configured public sentiment connector can make a small adjustment to the path. "
+                "The midpoint extends recent average returns in a straight line, capped at 0.4% per hour. The bands use recent realised hourly volatility multiplied by the square root of time and an illustrative 1.15 factor. "
+                "This is an illustrative range, not a confidence interval. The scenario measures completed candle returns and relative volume; a configured public sentiment connector can make a small adjustment to the path. "
                 "It cannot know future market moves, prices, social-media events, liquidity changes, or whether a trade will be profitable."
             ),
             fg=MUTED,
@@ -1600,12 +1594,16 @@ class MarketSignalApp:
         while self.running:
             symbol = self.active_symbol
             try:
-                ticker = self.fetch_json(f"https://api.binance.com/api/v3/ticker/24hr?symbol={symbol}")
+                ticker = validate_ticker(
+                    self.fetch_json(f"https://api.binance.com/api/v3/ticker/24hr?symbol={symbol}")
+                )
                 self.data_queue.put(("ticker", symbol, ticker))
 
                 now = time.monotonic()
                 if now - self.last_depth_fetch >= 2:
-                    depth = self.fetch_json(f"https://api.binance.com/api/v3/depth?symbol={symbol}&limit=12")
+                    depth = validate_depth(
+                        self.fetch_json(f"https://api.binance.com/api/v3/depth?symbol={symbol}&limit=12")
+                    )
                     self.data_queue.put(("depth", symbol, depth))
                     self.last_depth_fetch = now
 
@@ -1613,6 +1611,7 @@ class MarketSignalApp:
                     candles = self.fetch_json(
                         f"https://api.binance.com/api/v3/klines?symbol={symbol}&interval=1h&limit={CANDLE_HISTORY_LIMIT}"
                     )
+                    candles = validate_klines(candles)
                     self.data_queue.put(("candles", symbol, candles))
                     self.last_candle_symbol = symbol
                     self.last_candle_fetch = now
@@ -1621,11 +1620,8 @@ class MarketSignalApp:
 
             time.sleep(self.refresh_interval_seconds)
 
-    @staticmethod
-    def fetch_json(url):
-        request = urllib.request.Request(url, headers={"User-Agent": "VaultSignalsAI/1.0"})
-        with urllib.request.urlopen(request, timeout=8) as response:
-            return json.loads(response.read().decode("utf-8"))
+    def fetch_json(self, url):
+        return self.data_client.fetch_json(url)
 
     def process_market_updates(self):
         try:
@@ -1693,7 +1689,8 @@ class MarketSignalApp:
         quote_volume = float(data.get("quoteVolume", 0.0))
         high = float(data.get("highPrice", 0.0))
         low = float(data.get("lowPrice", 0.0))
-        volume_ratio = quote_volume / max(high * 1000.0, 1.0)
+        closed_candles = completed_candles(self.candles)
+        volume_ratio = relative_volume(closed_candles)
         direction, confidence, reason = self.compute_signal(change, volume_ratio)
 
         self.latest_price = price
@@ -1703,7 +1700,7 @@ class MarketSignalApp:
         self.signal_detail.set(f"Indicator strength: {confidence}/100 • {reason}")
         self.volume_text.set(self.format_compact_number(quote_volume))
         self.range_text.set(f"{self.format_price(low)} — {self.format_price(high)}")
-        self.momentum_text.set(f"{volume_ratio:.2f}x")
+        self.momentum_text.set(f"{volume_ratio:.2f}x" if volume_ratio is not None else "Waiting for history")
         self.trend_text.set("UPWARD" if change >= 0 else "DOWNWARD")
         self.change_text_colour(change)
         self.live_badge.configure(text="● LIVE", fg=GREEN)
@@ -1841,17 +1838,7 @@ class MarketSignalApp:
                 amount_label.configure(text="--")
 
     def update_candles(self, data):
-        self.candles = [
-            {
-                "time": float(row[0]) / 1000,
-                "open": float(row[1]),
-                "high": float(row[2]),
-                "low": float(row[3]),
-                "close": float(row[4]),
-                "volume": float(row[5]),
-            }
-            for row in data
-        ]
+        self.candles = data
         self.visible_candle_count = min(self.visible_candle_count, len(self.candles))
         self.recalculate_scenario()
         self.update_chart_status()
@@ -1886,78 +1873,41 @@ class MarketSignalApp:
     def update_chart_status(self):
         total = len(self.candles)
         visible = min(self.visible_candle_count, total)
-        self.chart_status.configure(text=f"1H candles • {visible} of {total} • mouse wheel to zoom")
+        self.chart_status.configure(
+            text=f"1H candles • {visible} of {total} • refreshes every {CANDLE_REFRESH_SECONDS}s • wheel to zoom"
+        )
         self.zoom_label.configure(text=f"ZOOM: {visible} candles")
 
     @staticmethod
     def compute_signal(percent_change, volume_ratio):
-        if percent_change > 1.2 and volume_ratio > 1.0:
+        if volume_ratio is not None and percent_change > 1.2 and volume_ratio > 1.0:
             return "Bullish", 82, "Recent price strength is supported by active volume."
-        if percent_change < -1.2 and volume_ratio < 1.0:
+        if volume_ratio is not None and percent_change < -1.2 and volume_ratio < 1.0:
             return "Bearish", 78, "Recent weakness continues with softer participation."
         if abs(percent_change) < 0.6:
             return "Neutral", 58, "Price is contained and short-term direction is mixed."
+        if volume_ratio is None:
+            return "Watch", 66, "Waiting for enough completed candles to compare volume."
         return "Watch", 66, "Momentum is present, but follow-through needs confirmation."
 
     def recalculate_scenario(self):
-        if len(self.candles) < 24:
+        scenario = calculate_scenario(
+            self.candles,
+            latest_price=self.latest_price,
+            sentiment_score=self.social_sentiment_score,
+        )
+        if scenario is None:
             self.scenario = None
-            self.scenario_mid_text.set("Waiting for 24 candles")
-            self.scenario_upper_text.set("Waiting for 24 candles")
-            self.scenario_change_text.set("Waiting for 24 candles")
-            return
-
-        candles = self.candles[-min(SCENARIO_LOOKBACK_CANDLES, len(self.candles)):]
-        closes = [candle["close"] for candle in candles]
-        returns = [
-            current / previous - 1
-            for previous, current in zip(closes, closes[1:])
-            if previous > 0
-        ]
-        if len(returns) < 12:
-            self.scenario = None
+            self.scenario_mid_text.set("Waiting for completed candles")
+            self.scenario_upper_text.set("Waiting for completed candles")
             self.scenario_change_text.set("Waiting for candle history")
             return
 
-        recent_returns = returns[-12:]
-        drift = sum(recent_returns) / len(recent_returns)
-        mean_return = sum(returns) / len(returns)
-        volatility = math.sqrt(sum((value - mean_return) ** 2 for value in returns) / len(returns))
-        volatility = max(volatility, 0.0025)
-
-        recent_volume = sum(candle["volume"] for candle in candles[-12:]) / 12
-        earlier_volume = sum(candle["volume"] for candle in candles[:-12]) / max(len(candles) - 12, 1)
-        relative_volume = recent_volume / max(earlier_volume, 1.0)
-        volume_adjustment = max(-1.0, min(relative_volume - 1.0, 1.0)) * 0.00035
-        sentiment_adjustment = (self.social_sentiment_score or 0.0) / 100 * 0.00020
-        hourly_drift = max(-0.004, min(drift + volume_adjustment + sentiment_adjustment, 0.004))
-        reference_price = self.latest_price or closes[-1]
-
-        points = [{"hour": 0, "midpoint": reference_price, "lower": reference_price, "upper": reference_price}]
-        for hour in range(1, SCENARIO_HORIZON_HOURS + 1):
-            midpoint = reference_price * (1 + hourly_drift * hour)
-            spread = reference_price * volatility * math.sqrt(hour) * 1.15
-            points.append(
-                {
-                    "hour": hour,
-                    "midpoint": midpoint,
-                    "lower": max(0.0, midpoint - spread),
-                    "upper": midpoint + spread,
-                }
-            )
-
-        final_point = points[-1]
-        self.scenario = {
-            "as_of": datetime.now(),
-            "reference_price": reference_price,
-            "points": points,
-            "midpoint": final_point["midpoint"],
-            "lower": final_point["lower"],
-            "upper": final_point["upper"],
-            "volatility": volatility,
-        }
+        self.scenario = scenario
+        final_point = scenario["points"][-1]
         self.scenario_mid_text.set(f"{self.format_price(final_point['midpoint'])} • 12H")
         self.scenario_upper_text.set(f"{self.format_price(final_point['upper'])} • 12H")
+        reference_price = scenario["reference_price"]
         midpoint_change = (final_point["midpoint"] / reference_price - 1) * 100
         upper_change = (final_point["upper"] / reference_price - 1) * 100
         self.scenario_change_text.set(f"Mid {midpoint_change:+.2f}% • upper {upper_change:+.2f}%")
