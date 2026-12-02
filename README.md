@@ -66,3 +66,19 @@ In **Settings**, an optional HTTPS connector may provide a JSON object with a nu
 The application is not FCA approved or FCA authorised merely because it has a disclaimer, downloadable package, or educational content. Do not make that claim unless the relevant status has been independently verified and applies to the product and promotion.
 
 Before making a download, subscription, website, or marketing material available in the UK, obtain qualified, current legal and compliance advice. Confirm whether the product, audience, pricing, marketing, and cryptoasset financial promotions are regulated, then implement the required approval, authorisation, risk warnings, privacy, consumer-protection, and record-keeping processes. This is not legal advice.
+
+## Market data and scenario method
+
+The ticker's relative-volume value compares the mean volume of the latest 24 completed one-hour candles with the mean volume of the preceding 24 completed one-hour candles. Values above `1.0x` mean the recent period's average volume is higher than that baseline; values below `1.0x` mean it is lower. The current, unfinished one-hour candle is excluded from relative-volume and scenario calculations. Chart candles refresh every 60 seconds; the ticker refreshes at the configured 1–5 second interval, so a chart candle can be up to 60 seconds behind the displayed price.
+
+The 12-hour scenario extends recent average hourly returns in a straight line, capped at 0.4% per hour. Its range uses recent realised hourly volatility multiplied by the square root of elapsed hours and an illustrative 1.15 factor. The range is an illustrative model output, not a confidence interval. These assumptions do not establish likely future prices or outcomes.
+
+Binance public market data is requested from `api.binance.com`, with `data-api.binance.vision` as a fallback. Requests use bounded retries with exponential backoff for rate limits and transient errors. These public endpoints are subject to Binance's current terms and API documentation; the application does not assert a separate data licence or redistribution right. Check those terms before redistributing data or relying on it commercially.
+
+## Tests
+
+Run the focused market-data and scenario tests with:
+
+```powershell
+python -m unittest discover -s tests -v
+```
